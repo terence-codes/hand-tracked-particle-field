@@ -1,0 +1,592 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#050711">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; object-src 'none'; form-action 'none'; frame-src 'none'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' https://cdn.jsdelivr.net; script-src 'self' https://cdn.jsdelivr.net 'wasm-unsafe-eval' 'sha256-ll9eJRFBpL5fp8xutO7jy1QA6xgyEzhH1iiJe6twtwA='; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:">
+  <link rel="icon" href="data:,">
+  <title>Particle Field — Hand Tracked</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #050711;
+      color: #eef4ff;
+      font-synthesis: none;
+      text-rendering: optimizeLegibility;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+    body { background: radial-gradient(ellipse at 50% 46%, #111a36 0%, #080c1a 42%, #050711 78%); }
+
+    #scene {
+      position: fixed;
+      inset: 0;
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .vignette {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      background: radial-gradient(ellipse at center, transparent 38%, rgba(3, 5, 14, .48) 100%);
+    }
+
+    .camera-button {
+      width: 100%;
+      border: 1px solid rgba(153, 175, 221, .13);
+      color: #aab6d1;
+      background: rgba(255, 255, 255, .025);
+      border-radius: 9px;
+      cursor: pointer;
+      font: inherit;
+      text-align: left;
+      transition: background .2s ease, color .2s ease, border-color .2s ease, transform .2s ease;
+    }
+
+    .camera-button:hover, .camera-button:focus-visible {
+      border-color: rgba(101, 212, 255, .48);
+      color: #f1f8ff;
+      background: rgba(87, 181, 255, .1);
+      outline: none;
+    }
+
+    .camera-button:active { transform: scale(.98); }
+
+    .camera-card {
+      position: fixed;
+      z-index: 2;
+      bottom: 26px;
+      right: 30px;
+      width: 220px;
+      padding: 9px;
+      border: 1px solid rgba(156, 179, 226, .15);
+      border-radius: 14px;
+      background: rgba(8, 13, 30, .68);
+      backdrop-filter: blur(14px);
+    }
+
+    .camera-view {
+      position: relative;
+      overflow: hidden;
+      width: 100%;
+      aspect-ratio: 16 / 10;
+      border-radius: 8px;
+      background: linear-gradient(135deg, rgba(37, 54, 91, .35), rgba(10, 15, 30, .75));
+    }
+
+    #webcam {
+      display: none;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1);
+    }
+
+    .camera-placeholder {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      color: #7180a2;
+      font-size: 10px;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+    }
+
+    .camera-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 9px 2px 8px;
+    }
+
+    .status {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      color: #8592ac;
+      font-size: 10px;
+    }
+
+    .status-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #72809c;
+      box-shadow: 0 0 8px rgba(114, 128, 156, .35);
+    }
+
+    .status[data-state="active"] .status-dot {
+      background: #67ebbc;
+      box-shadow: 0 0 9px rgba(103, 235, 188, .8);
+    }
+
+    .status[data-state="error"] .status-dot { background: #ff728b; }
+    .camera-title { letter-spacing: .1em; }
+
+    .camera-button {
+      padding: 9px 10px;
+      text-align: center;
+      color: #d7eaff;
+      font-size: 10px;
+      background: rgba(71, 155, 255, .1);
+      border-color: rgba(91, 188, 255, .26);
+    }
+
+    .camera-button[aria-pressed="true"] {
+      color: #a6f2d5;
+      border-color: rgba(103, 235, 188, .36);
+      background: rgba(68, 208, 156, .08);
+    }
+
+    @media (max-width: 760px) {
+      .camera-card { right: 14px; bottom: auto; top: 16px; width: min(185px, 48vw); }
+      .camera-meta { padding: 7px 2px; }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="scene" aria-label="Animated 3D particle field"></canvas>
+  <div class="vignette" aria-hidden="true"></div>
+
+  <section class="camera-card" aria-label="Webcam and hand tracking">
+    <div class="camera-view">
+      <video id="webcam" autoplay muted playsinline></video>
+      <div id="cameraPlaceholder" class="camera-placeholder">Camera is off</div>
+    </div>
+    <div class="camera-meta">
+      <span id="status" class="status" data-state="idle"><span class="status-dot"></span><span id="statusText">Camera off</span></span>
+    </div>
+    <button id="cameraButton" class="camera-button" type="button" aria-pressed="false">Enable camera</button>
+  </section>
+
+  <!-- MediaPipe Hands supplies the 21 landmarks used for gesture controls. -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js" crossorigin="anonymous"></script>
+  <script type="module">
+    import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js";
+
+    // Scene setup: a transparent WebGL canvas keeps the CSS background visible.
+    const canvas = document.querySelector("#scene");
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setClearColor(0x000000, 0);
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.set(0, 0, 15);
+
+    // Particle positions: each point has a stable seed, which lets every mode
+    // calculate a new destination without destroying the previous animation.
+    const PARTICLE_COUNT = 3600;
+    const positions = new Float32Array(PARTICLE_COUNT * 3);
+    const colors = new Float32Array(PARTICLE_COUNT * 3);
+    const seeds = new Float32Array(PARTICLE_COUNT * 5);
+    const directions = new Float32Array(PARTICLE_COUNT * 3);
+    const geometry = new THREE.BufferGeometry();
+
+    for (let i = 0; i < PARTICLE_COUNT; i++) {
+      const offset = i * 3;
+      const seedOffset = i * 5;
+      const y = Math.random() * 2 - 1;
+      const angle = Math.random() * Math.PI * 2;
+      const radius = Math.sqrt(1 - y * y);
+      const direction = [radius * Math.cos(angle), y, radius * Math.sin(angle)];
+      directions.set(direction, offset);
+      positions[offset] = (Math.random() - .5) * 7;
+      positions[offset + 1] = (Math.random() - .5) * 7;
+      positions[offset + 2] = (Math.random() - .5) * 7;
+      seeds[seedOffset] = Math.random();
+      seeds[seedOffset + 1] = Math.random();
+      seeds[seedOffset + 2] = Math.random();
+      seeds[seedOffset + 3] = 2.2 + Math.random() * 5.2;
+      seeds[seedOffset + 4] = Math.random() * Math.PI * 2;
+
+      const hue = .52 + Math.random() * .22;
+      const color = new THREE.Color().setHSL(hue, .86, .59 + Math.random() * .18);
+      colors[offset] = color.r;
+      colors[offset + 1] = color.g;
+      colors[offset + 2] = color.b;
+    }
+
+    geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage));
+    geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+
+    // The point shader draws a tiny sword silhouette with a bright, soft glow.
+    const particleMaterial = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      vertexShader: `
+        attribute vec3 color;
+        varying vec3 vColor;
+        void main() {
+          vColor = color;
+          vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+          gl_PointSize = clamp(220.0 / -mvPosition.z, 10.0, 18.0);
+          gl_Position = projectionMatrix * mvPosition;
+        }
+      `,
+      fragmentShader: `
+        varying vec3 vColor;
+        void main() {
+          vec2 p = (gl_PointCoord - vec2(0.5)) * 2.0;
+
+          float bladeT = clamp((p.y - 0.02) / 0.94, 0.0, 1.0);
+          float bladeWidth = mix(0.24, 0.012, bladeT);
+          float blade = max(abs(p.x) - bladeWidth, max(0.02 - p.y, p.y - 0.96));
+          float guard = max(abs(p.x) - 0.52, abs(p.y + 0.08) - 0.075);
+          float handle = max(abs(p.x) - 0.075, max(-0.58 - p.y, p.y + 0.14));
+          float pommel = length(vec2(p.x, p.y + 0.66)) - 0.12;
+          float sword = min(blade, min(guard, min(handle, pommel)));
+
+          if (sword > 0.28) discard;
+          float core = 1.0 - smoothstep(-0.025, 0.045, sword);
+          float glow = exp(-max(sword, 0.0) * 18.0) * 0.24;
+          gl_FragColor = vec4(vColor * (0.72 + core * 0.65), core * 0.52 + glow);
+        }
+      `
+    });
+    const particles = new THREE.Points(geometry, particleMaterial);
+    scene.add(particles);
+
+    // Motion trails use a subtle line between each point's last and current position.
+    const trailPositions = new Float32Array(PARTICLE_COUNT * 2 * 3);
+    const trailColors = new Float32Array(PARTICLE_COUNT * 2 * 3);
+    const trailGeometry = new THREE.BufferGeometry();
+    trailGeometry.setAttribute("position", new THREE.BufferAttribute(trailPositions, 3).setUsage(THREE.DynamicDrawUsage));
+    trailGeometry.setAttribute("color", new THREE.BufferAttribute(trailColors, 3));
+    const trailMaterial = new THREE.LineBasicMaterial({
+      vertexColors: true, transparent: true, opacity: .22, blending: THREE.AdditiveBlending, depthWrite: false
+    });
+    const trails = new THREE.LineSegments(trailGeometry, trailMaterial);
+    trails.scale.copy(particles.scale);
+    scene.add(trails);
+
+    // The thin halo in the rising mode is a separate, softly colored ring.
+    const haloGeometry = new THREE.TorusGeometry(2.15, .012, 6, 160);
+    const haloMaterial = new THREE.MeshBasicMaterial({
+      color: 0x43cfff, transparent: true, opacity: .35, blending: THREE.AdditiveBlending
+    });
+    const halo = new THREE.Mesh(haloGeometry, haloMaterial);
+    halo.scale.copy(particles.scale);
+    halo.rotation.x = Math.PI * .5;
+    halo.visible = false;
+    scene.add(halo);
+
+    const availableModes = new Set(["vortex", "streaks", "burst"]);
+    let targetMode = "vortex";
+    let contraction = 0;
+    let targetContraction = 0;
+    let handTiltX = 0;
+    let handTiltY = 0;
+    let targetTiltX = 0;
+    let targetTiltY = 0;
+    let lastGestureChange = 0;
+
+    function setMode(mode) {
+      if (!availableModes.has(mode)) return;
+      targetMode = mode;
+    }
+
+    // Build a point's target in the chosen formation. Smooth lerp below does
+    // the actual transition so even fast gesture changes feel fluid.
+    function getTarget(i, time, out) {
+      const seedOffset = i * 5;
+      const offset = i * 3;
+      const a = seeds[seedOffset];
+      const b = seeds[seedOffset + 1];
+      const c = seeds[seedOffset + 2];
+      const phase = seeds[seedOffset + 4];
+      const contractionScale = 1 - contraction * .82;
+
+      if (targetMode === "burst") {
+        const cycle = (time * .17 + a) % 1;
+        const radius = (0.35 + cycle * 6.6) * contractionScale;
+        const shimmer = Math.sin(time * 2.2 + phase) * .1;
+        out[0] = directions[offset] * (radius + shimmer);
+        out[1] = directions[offset + 1] * (radius + shimmer);
+        out[2] = directions[offset + 2] * (radius + shimmer);
+      } else if (targetMode === "streaks") {
+        const angle = phase + time * (.28 + b * .34);
+        const radius = (1.45 + a * 2.2) * contractionScale;
+        const rise = ((c + time * (.14 + b * .08)) % 1) * 8 - 4;
+        out[0] = Math.cos(angle) * radius;
+        out[1] = rise;
+        out[2] = Math.sin(angle) * radius;
+      } else {
+        const sphereY = 1 - 2 * a;
+        const sphereRadius = Math.sqrt(Math.max(0, 1 - sphereY * sphereY));
+        const angle = phase + time * (.32 + b * .45) + sphereY * 2.3;
+        const radius = (2.05 + c * .9) * contractionScale;
+        out[0] = Math.cos(angle) * sphereRadius * radius;
+        out[1] = sphereY * radius;
+        out[2] = Math.sin(angle) * sphereRadius * radius;
+      }
+      return out;
+    }
+
+    const target = [0, 0, 0];
+    const colorVector = new THREE.Color();
+    const trailColorVector = new THREE.Color();
+    const clock = new THREE.Clock();
+
+    // Animation loop: update destinations, interpolate positions, then render.
+    function animate() {
+      requestAnimationFrame(animate);
+      const delta = Math.min(clock.getDelta(), .05);
+      const time = clock.elapsedTime;
+      const smoothing = 1 - Math.exp(-delta * 3.4);
+      contraction += (targetContraction - contraction) * (1 - Math.exp(-delta * 5));
+      handTiltX += (targetTiltX - handTiltX) * (1 - Math.exp(-delta * 2.8));
+      handTiltY += (targetTiltY - handTiltY) * (1 - Math.exp(-delta * 2.8));
+
+      particles.rotation.x += (handTiltY + Math.sin(time * .16) * .045 - particles.rotation.x) * .035;
+      particles.rotation.y += (handTiltX + time * .055 - particles.rotation.y) * .018;
+      trails.rotation.copy(particles.rotation);
+      halo.rotation.z = time * .08;
+      halo.visible = targetMode === "streaks";
+      halo.material.opacity = .24 + Math.sin(time * 1.7) * .07;
+
+      for (let i = 0; i < PARTICLE_COUNT; i++) {
+        const offset = i * 3;
+        getTarget(i, time, target);
+        const px = positions[offset];
+        const py = positions[offset + 1];
+        const pz = positions[offset + 2];
+        positions[offset] += (target[0] - px) * smoothing;
+        positions[offset + 1] += (target[1] - py) * smoothing;
+        positions[offset + 2] += (target[2] - pz) * smoothing;
+
+        const trailOffset = i * 6;
+        trailPositions[trailOffset] = px;
+        trailPositions[trailOffset + 1] = py;
+        trailPositions[trailOffset + 2] = pz;
+        trailPositions[trailOffset + 3] = positions[offset];
+        trailPositions[trailOffset + 4] = positions[offset + 1];
+        trailPositions[trailOffset + 5] = positions[offset + 2];
+
+        const hue = .52 + seeds[i * 5] * .22 + (targetMode === "burst" ? .025 : 0);
+        colorVector.setHSL(hue, .88, .53 + seeds[i * 5 + 2] * .18);
+        colors[offset] = colorVector.r;
+        colors[offset + 1] = colorVector.g;
+        colors[offset + 2] = colorVector.b;
+        trailColorVector.copy(colorVector).multiplyScalar(.42);
+        const colorOffset = i * 6;
+        trailColors[colorOffset] = trailColorVector.r;
+        trailColors[colorOffset + 1] = trailColorVector.g;
+        trailColors[colorOffset + 2] = trailColorVector.b;
+        trailColors[colorOffset + 3] = colorVector.r;
+        trailColors[colorOffset + 4] = colorVector.g;
+        trailColors[colorOffset + 5] = colorVector.b;
+      }
+
+      geometry.attributes.position.needsUpdate = true;
+      geometry.attributes.color.needsUpdate = true;
+      trailGeometry.attributes.position.needsUpdate = true;
+      trailGeometry.attributes.color.needsUpdate = true;
+      renderer.render(scene, camera);
+    }
+    animate();
+
+    window.addEventListener("resize", () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // Gesture detection: count extended fingers from the 21 MediaPipe landmarks.
+    const video = document.querySelector("#webcam");
+    const cameraButton = document.querySelector("#cameraButton");
+    const cameraPlaceholder = document.querySelector("#cameraPlaceholder");
+    const status = document.querySelector("#status");
+    const statusText = document.querySelector("#statusText");
+    let mediaStream = null;
+    let hands = null;
+    let cameraEnabled = false;
+    let processingFrame = false;
+    let frameRequest = 0;
+
+    function setTrackingStatus(state, text) {
+      status.dataset.state = state;
+      statusText.textContent = text;
+    }
+
+    function getExtendedFingerCount(landmarks) {
+      let count = 0;
+      const fingerPairs = [[8, 6], [12, 10], [16, 14], [20, 18]];
+      for (const [tip, pip] of fingerPairs) {
+        if (landmarks[tip].y < landmarks[pip].y - .015) count++;
+      }
+      const thumbTip = landmarks[4];
+      const thumbIp = landmarks[3];
+      const wrist = landmarks[0];
+      if (Math.hypot(thumbTip.x - wrist.x, thumbTip.y - wrist.y) >
+          Math.hypot(thumbIp.x - wrist.x, thumbIp.y - wrist.y) + .025) count++;
+      return count;
+    }
+
+    function handleHandResults(results) {
+      const landmarkSets = results.multiHandLandmarks;
+      if (!landmarkSets || landmarkSets.length === 0) {
+        setTrackingStatus("searching", "Searching for hand");
+        targetContraction = 0;
+        targetTiltX *= .94;
+        targetTiltY *= .94;
+        return;
+      }
+
+      const landmarks = landmarkSets[0];
+      setTrackingStatus("active", "Hand detected");
+      targetTiltX = (landmarks[9].x - .5) * 1.05;
+      targetTiltY = (landmarks[9].y - .5) * .72;
+
+      const fingerCount = getExtendedFingerCount(landmarks);
+      const pinchDistance = Math.hypot(
+        landmarks[4].x - landmarks[8].x,
+        landmarks[4].y - landmarks[8].y
+      );
+      const isPinching = pinchDistance < .065;
+      const isFist = fingerCount === 0;
+      targetContraction = isPinching || isFist ? 1 : 0;
+
+      const now = performance.now();
+      if (now - lastGestureChange < 450) return;
+      if (isPinching || isFist) {
+        lastGestureChange = now;
+      } else if (fingerCount >= 4) {
+        setMode("burst");
+        lastGestureChange = now;
+      } else if (fingerCount === 1) {
+        setMode("vortex");
+        lastGestureChange = now;
+      } else if (fingerCount === 2) {
+        setMode("streaks");
+        lastGestureChange = now;
+      } else if (fingerCount === 3) {
+        setMode("burst");
+        lastGestureChange = now;
+      }
+    }
+
+    async function processVideoFrame() {
+      if (!cameraEnabled) return;
+      if (!processingFrame && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && hands) {
+        processingFrame = true;
+        try {
+          await hands.send({ image: video });
+        } catch (error) {
+          if (cameraEnabled) {
+            console.error("Hand tracking frame failed:", error);
+            setTrackingStatus("error", "Tracking unavailable");
+          }
+        } finally {
+          processingFrame = false;
+        }
+      }
+      if (cameraEnabled) frameRequest = requestAnimationFrame(processVideoFrame);
+    }
+
+    async function enableCamera() {
+      if (!window.Hands) {
+        setTrackingStatus("error", "MediaPipe unavailable");
+        return;
+      }
+      if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        setTrackingStatus("error", "Use HTTPS or localhost");
+        return;
+      }
+      cameraEnabled = true;
+      cameraButton.textContent = "Starting camera…";
+      cameraButton.setAttribute("aria-pressed", "true");
+      setTrackingStatus("searching", "Requesting camera");
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 400 } },
+          audio: false
+        });
+        if (!cameraEnabled) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        mediaStream = stream;
+        video.srcObject = mediaStream;
+        await video.play();
+        if (!cameraEnabled) return;
+
+        hands = new window.Hands({
+          locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/${file}`
+        });
+        hands.setOptions({
+          maxNumHands: 1,
+          modelComplexity: 1,
+          minDetectionConfidence: .62,
+          minTrackingConfidence: .58
+        });
+        hands.onResults(handleHandResults);
+
+        video.style.display = "block";
+        cameraPlaceholder.style.display = "none";
+        cameraButton.textContent = "Disable camera";
+        cameraButton.setAttribute("aria-pressed", "true");
+        setTrackingStatus("searching", "Searching for hand");
+        processVideoFrame();
+      } catch (error) {
+        if (!cameraEnabled) return;
+        console.error("Unable to start webcam hand tracking:", error);
+        if (mediaStream) mediaStream.getTracks().forEach((track) => track.stop());
+        mediaStream = null;
+        cameraEnabled = false;
+        cameraButton.textContent = "Enable camera";
+        cameraButton.setAttribute("aria-pressed", "false");
+        setTrackingStatus("error", "Camera unavailable");
+      }
+    }
+
+    function disableCamera() {
+      cameraEnabled = false;
+      cancelAnimationFrame(frameRequest);
+      if (mediaStream) mediaStream.getTracks().forEach((track) => track.stop());
+      mediaStream = null;
+      if (hands) {
+        const handsToClose = hands;
+        hands = null;
+        try {
+          Promise.resolve(handsToClose.close()).catch((error) => console.error("Unable to close hand tracking:", error));
+        } catch (error) {
+          console.error("Unable to close hand tracking:", error);
+        }
+      }
+      video.pause();
+      video.srcObject = null;
+      video.style.display = "none";
+      cameraPlaceholder.style.display = "grid";
+      cameraButton.textContent = "Enable camera";
+      cameraButton.setAttribute("aria-pressed", "false");
+      targetContraction = 0;
+      targetTiltX = 0;
+      targetTiltY = 0;
+      setTrackingStatus("idle", "Camera off");
+    }
+
+    cameraButton.addEventListener("click", () => {
+      if (cameraEnabled) disableCamera();
+      else enableCamera();
+    });
+
+    // Release webcam tracks if the user leaves the page.
+    window.addEventListener("pagehide", disableCamera);
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden && cameraEnabled) disableCamera();
+    });
+  </script>
+</body>
+</html>
