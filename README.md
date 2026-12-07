@@ -39,5 +39,3 @@ If the `py` command is unavailable, try `python -m http.server 8000 --bind 127.0
 ## Privacy and access
 
 The camera starts only after the user clicks **Enable camera**; audio is not requested. Hand tracking runs in the browser, and the project contains no code that uploads webcam frames to an application server. Three.js and MediaPipe are loaded from jsDelivr, so those dependencies are fetched from that CDN.
-
-This GitHub repository is private. Only you and people you explicitly invite can access the code. A private repository does not secure your computer or GitHub account; use a unique password and enable two-factor authentication. If you want others to get the code, invite them to the private repository or deliberately change its visibility. Sharing the source does not require sharing a live local server.
